@@ -1,0 +1,212 @@
+{% load static %}
+{% load tz %}
+<!DOCTYPE html>
+<html>
+<head>
+    <title>IDS Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+
+<body class="bg-black text-white p-6">
+
+    <audio id="alertSound" src="{% static 'sounds/beep.mp3' %}" preload="auto"></audio>
+
+    <div id="live-alert" class="hidden bg-red-700 text-white p-4 rounded-lg mb-6 text-xl font-bold cursor-pointer">
+        ⚠️ New attack detected! Click to dismiss.
+    </div>
+
+    <div class="flex justify-between items-center mb-6">
+        <h1 class="text-4xl font-bold">Intrusion Detection System</h1>
+        <div class="flex gap-3">
+            <button onclick="scanNetwork()" class="bg-blue-600 px-6 py-3 rounded-lg font-bold">Scan Network</button>
+            <button onclick="startSniffer()" class="bg-green-600 px-5 py-2 rounded-lg font-bold">▶ Start Sniffer</button>
+            <button onclick="stopSniffer()" class="bg-red-600 px-5 py-2 rounded-lg font-bold">■ Stop Sniffer</button>
+            <a href="/download-logs/" class="bg-blue-600 px-5 py-2 rounded-lg font-bold">⬇ Download Logs PDF</a>
+            <button onclick="clearLogs()" class="bg-yellow-500 text-black px-5 py-2 rounded-lg font-bold">✕ Clear Logs</button>
+        </div>
+    </div>
+
+    <!-- TAB NAV -->
+    <div class="border-b border-gray-700 mb-6 flex gap-0">
+        <button onclick="switchTab('dashboard', this)" id="btn-dashboard"
+            class="tab-btn px-6 py-3 font-semibold text-white border-b-2 border-green-500">
+            Dashboard
+        </button>
+        <button onclick="switchTab('analytics', this)" id="btn-analytics"
+            class="tab-btn px-6 py-3 font-semibold text-gray-400 border-b-2 border-transparent">
+            Analytics
+        </button>
+        <button onclick="switchTab('alerts', this)" id="btn-alerts"
+            class="tab-btn px-6 py-3 font-semibold text-gray-400 border-b-2 border-transparent">
+            Recent Alerts
+        </button>
+    </div>
+
+    <!-- TAB: DASHBOARD -->
+    <div id="tab-dashboard" class="tab-content">
+        <div class="mb-8">
+            <h2 class="text-2xl mb-2">Total Attacks Detected</h2>
+            <div class="bg-red-600 p-4 rounded text-3xl font-bold w-40 text-center">
+                {{ total_attacks }}
+            </div>
+        </div>
+        <h2 class="text-2xl mb-4">Connected Devices</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {% for device in devices %}
+            <div class="p-4 rounded-lg shadow-lg
+                {% if device.status == 'SUSPICIOUS' %} bg-red-600 animate-pulse
+                {% else %} bg-gray-800 {% endif %}">
+                <p class="text-xl font-bold">{{ device.ip_address }}</p>
+                <p>MAC: {{ device.mac_address }}</p>
+                <p>Status: {{ device.status }}</p>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- TAB: ANALYTICS -->
+    <div id="tab-analytics" class="tab-content hidden">
+        <div class="bg-gray-900 p-6 rounded-lg">
+            <h2 class="text-2xl mb-4">Attack Analytics</h2>
+            <canvas id="attackChart"></canvas>
+        </div>
+    </div>
+
+    <!-- TAB: ALERTS -->
+    <div id="tab-alerts" class="tab-content hidden">
+        <h2 class="text-2xl mb-4">Recent Alerts</h2>
+        <div class="bg-gray-900 rounded-lg p-4">
+            <table class="w-full">
+                <thead>
+                    <tr class="border-b border-gray-700">
+                        <th class="text-left p-2">Source IP</th>
+                        <th class="text-left p-2">Attack Type</th>
+                        <th class="text-left p-2">Severity</th>
+                        <th class="text-left p-2">Time</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for alert in alerts %}
+                    <tr class="border-b border-gray-800">
+                        <td class="p-2">{{ alert.source_ip }}</td>
+                        <td class="p-2">{{ alert.attack_type }}</td>
+                        <td class="p-2 text-red-500 font-bold">{{ alert.severity }}</td>
+                        <td class="p-2">{{ alert.timestamp }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        const sound = document.getElementById('alertSound');
+        const banner = document.getElementById('live-alert');
+        let audioUnlocked = false;
+
+        // Unlock audio on first interaction
+        document.addEventListener('click', () => {
+            if (!audioUnlocked) {
+                sound.volume = 0;
+                sound.play().then(() => {
+                    sound.pause();
+                    sound.currentTime = 0;
+                    sound.volume = 1;
+                    audioUnlocked = true;
+                }).catch(() => {});
+            }
+        });
+
+        // Dismiss banner + play sound on banner click
+        banner.addEventListener('click', () => {
+            sound.currentTime = 0;
+            sound.play().catch(() => {});
+            banner.classList.add('hidden');
+        });
+
+        function switchTab(name, btn) {
+            localStorage.setItem('activeTab', name);
+            document.querySelectorAll('.tab-content').forEach(t => t.classList.add('hidden'));
+            document.querySelectorAll('.tab-btn').forEach(b => {
+                b.classList.remove('text-white', 'border-green-500');
+                b.classList.add('text-gray-400', 'border-transparent');
+            });
+            document.getElementById('tab-' + name).classList.remove('hidden');
+            btn.classList.remove('text-gray-400', 'border-transparent');
+            btn.classList.add('text-white', 'border-green-500');
+        }
+
+        async function startSniffer() {
+            const res = await fetch('/start-sniffer/');
+            const data = await res.json();
+            alert(`Sniffer: ${data.status}`);
+        }
+
+        async function stopSniffer() {
+            const res = await fetch('/stop-sniffer/');
+            const data = await res.json();
+            alert(`Sniffer: ${data.status}`);
+        }
+
+        async function clearLogs() {
+            await fetch('/clear-logs/');
+            alert('Logs Cleared');
+            location.reload();
+        }
+
+        async function scanNetwork() {
+            await fetch('/scan-network/');
+            alert('Network Scan Complete');
+            location.reload();
+        }
+
+        window.onload = function () {
+            // Restore active tab
+            const activeTab = localStorage.getItem('activeTab');
+            if (activeTab) {
+                const btn = document.querySelector(`[onclick*="${activeTab}"]`);
+                if (btn) switchTab(activeTab, btn);
+            }
+
+            // Attack count check
+            const previousAttackCount = parseInt(localStorage.getItem('attackCount') || 0);
+            const currentAttackCount = parseInt({{ total_attacks }});
+
+            if (currentAttackCount > previousAttackCount) {
+                banner.textContent = `⚠️ ${currentAttackCount - previousAttackCount} new attack(s) detected! Total: ${currentAttackCount} — Click to dismiss`;
+                banner.classList.remove('hidden');
+
+                // Try playing immediately (works if user already interacted)
+                sound.currentTime = 0;
+                sound.play().catch(() => {
+                    // Blocked by browser — banner click will handle it
+                });
+            }
+
+            localStorage.setItem('attackCount', currentAttackCount);
+
+            // Chart
+            const ctx = document.getElementById('attackChart');
+            new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: {{ attack_labels|safe }},
+                    datasets: [{
+                        label: 'Detected Attacks',
+                        data: {{ attack_counts|safe }},
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    scales: { y: { beginAtZero: true } }
+                }
+            });
+        }
+
+        setInterval(() => { location.reload(); }, 5000);
+    </script>
+
+</body>
+</html>
